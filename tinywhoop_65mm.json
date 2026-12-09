@@ -1,0 +1,16 @@
+{
+    "mass": 0.025,
+    "max_thrust": 0.60,
+    "gravity": 9.80665,
+    "max_rate": {
+        "roll": 500.0,
+        "pitch": 500.0,
+        "yaw": 500.0
+    },
+    "rate_time_constant": {
+        "roll": 0.03,
+        "pitch": 0.03,
+        "yaw": 0.05
+    },
+    "thrust_time_constant": 0.02
+}

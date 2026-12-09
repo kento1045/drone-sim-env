@@ -1,0 +1,166 @@
+"""Local WebSocket bridge to the original fixed-step drone simulator."""
+import argparse
+import asyncio
+import contextlib
+import json
+import math
+import os
+import sys
+import time
+
+from aiohttp import web
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SIMULATOR_ROOT = os.path.dirname(ROOT)
+# Reuse the physics module in the parent simulator directory.
+sys.path.insert(0, SIMULATOR_ROOT)
+from simulator import DroneSimulator
+TIMEOUT = 0.35
+
+
+class FlightSession:
+    def __init__(self, model, hz):
+        self.sim = DroneSimulator(model, hz)
+        self.control = [0.0] * 4
+        self.armed = False
+        self.last_input = 0.0
+        self.message = "DISARMED"
+        self.dropped_steps = 0
+        self.ground = True
+
+    def stop(self, reason):
+        self.armed = False
+        self.control = [0.0] * 4
+        self.message = reason
+
+    def receive(self, data):
+        kind = data.get("type")
+        if kind == "reset":
+            self.sim.reset()
+            self.ground = True
+            self.stop("RESET")
+            self.dropped_steps = 0
+        elif kind == "disarm":
+            self.stop("DISARMED")
+        elif kind in ("control", "arm"):
+            values = data.get("values")
+            if (not isinstance(values, list) or len(values) != 4
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                           or not math.isfinite(v) for v in values)
+                    or any(not -1 <= v <= 1 for v in values[:3])
+                    or not 0 <= values[3] <= 1):
+                self.stop("INVALID INPUT")
+                return
+            self.last_input = time.monotonic()
+            if kind == "arm":
+                if values[3] > 0.05:
+                    self.stop("THROTTLE NOT LOW")
+                    return
+                self.armed = True
+                self.message = "ARMED"
+            if self.armed:
+                self.control = values
+
+    def step(self):
+        if self.armed and time.monotonic() - self.last_input > TIMEOUT:
+            self.stop("INPUT TIMEOUT")
+        if not self.armed:
+            # Freeze the session when disarmed; re-arm is allowed only at low throttle.
+            return
+        self.sim.set_control(*self.control)
+        self.sim.update()
+        # Minimal floor support, deliberately outside the original flight model.
+        # The current simulator exposes no contact-state setter.
+        self.ground = bool(self.sim._position[2] <= 0)
+        if self.ground:
+            self.sim._position[2] = 0.0
+            self.sim._velocity[:] = 0.0
+
+    def snapshot(self):
+        return {"type": "state", "time": self.sim.get_time(),
+                "position": self.sim.get_position().tolist(),
+                "quaternion": self.sim.get_quaternion().tolist(),
+                "velocity": self.sim.get_velocity().tolist(),
+                "angular_velocity": self.sim.get_angular_velocity().tolist(),
+                "control": self.control, "armed": self.armed,
+                "message": self.message, "ground": self.ground,
+                "hz": self.sim.update_hz, "dropped_steps": self.dropped_steps,
+                "hover_throttle": self.sim.mass * self.sim.gravity / self.sim.max_thrust}
+
+
+async def run_physics(session, ws):
+    dt = session.sim.dt
+    now = time.monotonic()
+    next_tick = now + dt
+    next_send = now
+    while not ws.closed:
+        now = time.monotonic()
+        steps = 0
+        while now >= next_tick and steps < 10:
+            session.step()
+            next_tick += dt
+            steps += 1
+        if now >= next_tick:
+            skipped = int((now - next_tick) / dt) + 1
+            if session.armed:
+                session.dropped_steps += skipped
+            next_tick += skipped * dt
+        if now >= next_send:
+            await ws.send_json(session.snapshot())
+            next_send = now + 1 / 50
+        await asyncio.sleep(max(0.0, min(next_tick, next_send) - time.monotonic()))
+
+
+async def index(request):
+    return web.FileResponse(os.path.join(ROOT, "index.html"))
+
+
+async def javascript(request):
+    return web.FileResponse(os.path.join(ROOT, "app.js"))
+
+
+async def websocket(request):
+    # Only the local page may open this endpoint in a browser.
+    origin = request.headers.get("Origin")
+    if origin and origin not in (f"http://{request.host}", f"https://{request.host}"):
+        raise web.HTTPForbidden()
+    ws = web.WebSocketResponse(max_msg_size=4096, heartbeat=15)
+    await ws.prepare(request)
+    session = FlightSession(request.app["model"], request.app["hz"])
+    task = asyncio.create_task(run_physics(session, ws))
+    try:
+        async for msg in ws:
+            if msg.type == web.WSMsgType.TEXT:
+                try:
+                    data = json.loads(msg.data)
+                    if isinstance(data, dict):
+                        session.receive(data)
+                except (ValueError, TypeError, OverflowError):
+                    session.stop("INVALID MESSAGE")
+            elif msg.type == web.WSMsgType.ERROR:
+                break
+    finally:
+        session.stop("DISCONNECTED")
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, ConnectionError):
+            await task
+    return ws
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", default=os.path.join(SIMULATOR_ROOT, "tinywhoop_65mm.json"))
+    parser.add_argument("--hz", type=float, default=100)
+    parser.add_argument("--port", type=int, default=8767)
+    args = parser.parse_args()
+    DroneSimulator(args.model, args.hz)  # Validate before starting the server.
+    app = web.Application()
+    app["model"] = args.model
+    app["hz"] = args.hz
+    app.add_routes([web.get("/", index), web.get("/app.js", javascript),
+                    web.get("/ws", websocket)])
+    web.run_app(app, host="127.0.0.1", port=args.port)
+
+
+if __name__ == "__main__":
+    main()
