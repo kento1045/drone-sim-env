@@ -67,7 +67,13 @@ class FlightSession:
         if not self.armed:
             # Freeze the session when disarmed; re-arm is allowed only at low throttle.
             return
-        self.sim.set_control(*self.control)
+        roll, pitch, yaw, throttle = self.control
+        self.sim.set_control(
+            roll=1500.0 + 500.0 * roll,
+            pitch=1500.0 + 500.0 * pitch,
+            yaw=1500.0 + 500.0 * yaw,
+            throttle=1000.0 + 1000.0 * throttle,
+        )
         self.sim.update()
         # Minimal floor support, deliberately outside the original flight model.
         # The current simulator exposes no contact-state setter.

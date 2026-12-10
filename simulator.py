@@ -60,12 +60,13 @@ class DroneSimulator:
         self._step_count = 0
 
     def set_control(self, roll, pitch, yaw, throttle):
-        """Set normalized stick commands, held until the next call."""
+        """Set 1000–2000 stick commands, with 1500 centered and at half throttle."""
         values = np.array([roll, pitch, yaw, throttle], dtype=float)
-        lower = np.array([-1.0, -1.0, -1.0, 0.0])
         if (values.shape != (4,) or not np.all(np.isfinite(values))
-                or np.any(values < lower) or np.any(values > 1.0)):
-            raise ValueError("Control input is out of range")
+                or np.any(values < 1000.0) or np.any(values > 2000.0)):
+            raise ValueError("Control input must be between 1000 and 2000")
+        values[:3] = (values[:3] - 1500.0) / 500.0
+        values[3] = (values[3] - 1000.0) / 1000.0
         self._control = values
 
     @staticmethod
@@ -153,7 +154,7 @@ if __name__ == "__main__":
     model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "tinywhoop_65mm.json")
     simulator = DroneSimulator(model_path=model_path, update_hz=100)
-    simulator.set_control(roll=0.0, pitch=0.0, yaw=0.0, throttle=0.5)
+    simulator.set_control(roll=1500, pitch=1500, yaw=1500, throttle=1500)
     for _ in range(100):
         simulator.update()
     position, quaternion = simulator.get_pose()
