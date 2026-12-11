@@ -19,6 +19,7 @@ class DroneSimulator:
         self.mass = None                       # バッテリー込みの質量 [kg]
         self.gravity = None                    # 重力加速度 [m/s²]
         self.max_thrust = None                 # 静止時の最大総推力 [N]（推定値）
+        self.expo = None                       # 各軸のスティックエキスポ [0–1]
         self.max_rate = None                   # 各軸の最大指令角速度 [deg/s]
         self.rate_tau = None                   # 各軸の角速度応答時定数 [s]（推定値）
         self.thrust_tau = None                 # 総推力の応答時定数 [s]（推定値）
@@ -45,6 +46,13 @@ class DroneSimulator:
         self.mass = self._positive_number(model["mass"], "mass")
         self.gravity = self._positive_number(model["gravity"], "gravity")
         self.max_thrust = self._positive_number(model["max_thrust"], "max_thrust")
+        expo = model.get("expo", {})
+        if not isinstance(expo, dict):
+            raise ValueError("expo must be an object")
+        self.expo = np.array([
+            self._fraction(expo.get(axis, 0.0), f"expo.{axis}")
+            for axis in ("roll", "pitch", "yaw")
+        ])
         self.max_rate = np.deg2rad(self._axis_values(model, "max_rate"))
         self.rate_tau = self._axis_values(model, "rate_time_constant")
         self.thrust_tau = self._positive_number(
@@ -128,7 +136,8 @@ class DroneSimulator:
         if (values.shape != (4,) or not np.all(np.isfinite(values))
                 or np.any(values < 1000.0) or np.any(values > 2000.0)):
             raise ValueError("Control input must be between 1000 and 2000")
-        values[:3] = (values[:3] - 1500.0) / 500.0
+        sticks = (values[:3] - 1500.0) / 500.0
+        values[:3] = (1.0 - self.expo) * sticks + self.expo * sticks**3
         values[3] = (values[3] - 1000.0) / 1000.0
         self._control = values
 
