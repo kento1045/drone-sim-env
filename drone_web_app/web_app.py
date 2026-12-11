@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import contextlib
+from copy import copy
 import json
 import math
 import os
@@ -20,6 +21,9 @@ TIMEOUT = 0.35
 
 class FlightSession:
     def __init__(self, model, hz):
+        self.model_path = model
+        self.reload_status = ""
+        self.model_revision = 0
         self.sim = DroneSimulator(model, hz)
         self.control = [0.0] * 4
         self.armed = False
@@ -35,7 +39,17 @@ class FlightSession:
 
     def receive(self, data):
         kind = data.get("type")
-        if kind == "reset":
+        if kind == "reload_model":
+            candidate = copy(self.sim)
+            try:
+                candidate._load_model(self.model_path)
+            except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+                self.reload_status = f"読み込み失敗: {error}"
+            else:
+                self.sim = candidate
+                self.model_revision += 1
+                self.reload_status = "パラメータを反映しました"
+        elif kind == "reset":
             self.sim.reset()
             self.ground = True
             self.stop("RESET")
@@ -89,6 +103,9 @@ class FlightSession:
                 "velocity": self.sim.get_velocity().tolist(),
                 "angular_velocity": self.sim.get_angular_velocity().tolist(),
                 "control": self.control, "armed": self.armed,
+                "reload_status": self.reload_status,
+                "camera_tilt_deg": self.sim.camera_tilt_deg,
+                "model_revision": self.model_revision,
                 "message": self.message, "ground": self.ground,
                 "hz": self.sim.update_hz, "dropped_steps": self.dropped_steps,
                 "hover_throttle": self.sim.mass * self.sim.gravity / self.sim.max_thrust}

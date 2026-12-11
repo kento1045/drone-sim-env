@@ -10,10 +10,16 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 function send(type,values){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type,values}));}
 function stop(){send('disarm');valid=false;control=zero.slice();}
 function connect(){
+  let appliedModelRevision = null;
   socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`);
-  socket.onopen=()=>{$('network').textContent='サーバー接続済み';$('network').className='status armed';};
-  socket.onmessage=e=>{const data=JSON.parse(e.data);if(data.type!=='state')return;state=data;updateTelemetry();if(recording){if(log.length>=30000){finishRecording();return;}log.push([state.time,...state.control,...state.position,...state.quaternion,...state.velocity,...state.angular_velocity,Number(state.armed),state.dropped_steps].join(','));}};
-  socket.onclose=()=>{state.armed=false;valid=false;$('network').textContent='切断 / 再接続中';$('network').className='status';setTimeout(connect,1000);};
+  socket.onopen=()=>{$('reloadModel').disabled=false;$('network').textContent='サーバー接続済み';$('network').className='status armed';};
+  socket.onmessage=e=>{const data=JSON.parse(e.data);if(data.type!=='state')return;
+    if(Number.isFinite(data.camera_tilt_deg) && appliedModelRevision !== data.model_revision){
+      $('tilt').value = data.camera_tilt_deg;
+      appliedModelRevision = data.model_revision;
+    }
+    state=data;updateTelemetry();if(recording){if(log.length>=30000){finishRecording();return;}log.push([state.time,...state.control,...state.position,...state.quaternion,...state.velocity,...state.angular_velocity,Number(state.armed),state.dropped_steps].join(','));}};
+  socket.onclose=()=>{$('reloadModel').disabled=true;state.armed=false;valid=false;$('network').textContent='切断 / 再接続中';$('network').className='status';setTimeout(connect,1000);};
   socket.onerror=()=>socket.close();
 }
 function readPads(){try{return Array.from(navigator.getGamepads?.()||[]).filter(Boolean);}catch{return [];}}
@@ -40,7 +46,8 @@ $('arm').disabled=!valid||state.armed||control[3]>0.05||socket?.readyState!==Web
 if(valid&&now-lastSend>=10){send('control',control);lastSend=now;}}
 $('arm').onclick=()=>{if(valid&&control[3]<=0.05)send('arm',control);};$('disarm').onclick=stop;$('reset').onclick=()=>{stop();send('reset');};$('fpv').onclick=()=>cameraMode='fpv';$('chase').onclick=()=>cameraMode='chase';
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});window.addEventListener('blur',stop);window.addEventListener('pagehide',stop);
-function updateTelemetry(){const s=state;$('flight').textContent=s.message+(s.armed&&s.ground?' / GROUND':'');$('flight').className=s.armed?'status armed':'status';$('alt').textContent=s.position[2].toFixed(2);$('speed').textContent=Math.hypot(...s.velocity).toFixed(2);$('elapsed').textContent=s.time.toFixed(2);$('position').textContent=s.position.map(x=>x.toFixed(2)).join(' / ');$('rates').textContent=s.angular_velocity.map(x=>(x*180/Math.PI).toFixed(0)).join(' / ');$('timing').textContent=`${s.hz} / ${s.dropped_steps}`;$('hover').textContent=`理論ホバースロットル: ${(s.hover_throttle*100).toFixed(1)}%`;$('recordStatus').textContent=recording?`記録中: ${log.length} samples`:'表示受信周期（最大50Hz）でCSV記録。';}
+$('reloadModel').onclick=()=>send('reload_model');
+function updateTelemetry(){const s=state;if($('reloadStatus').textContent!==s.reload_status)$('reloadStatus').textContent=s.reload_status;$('flight').textContent=s.message+(s.armed&&s.ground?' / GROUND':'');$('flight').className=s.armed?'status armed':'status';$('alt').textContent=s.position[2].toFixed(2);$('speed').textContent=Math.hypot(...s.velocity).toFixed(2);$('elapsed').textContent=s.time.toFixed(2);$('position').textContent=s.position.map(x=>x.toFixed(2)).join(' / ');$('rates').textContent=s.angular_velocity.map(x=>(x*180/Math.PI).toFixed(0)).join(' / ');$('timing').textContent=`${s.hz} / ${s.dropped_steps}`;$('hover').textContent=`理論ホバースロットル: ${(s.hover_throttle*100).toFixed(1)}%`;$('recordStatus').textContent=recording?`記録中: ${log.length} samples`:'表示受信周期（最大50Hz）でCSV記録。';}
 const header='time,roll,pitch,yaw,throttle,x,y,z,qw,qx,qy,qz,vx,vy,vz,wx,wy,wz,armed,dropped_steps';
 function finishRecording(){recording=false;$('record').textContent='テレメトリ記録開始';const url=URL.createObjectURL(new Blob([[header,...log].join('\n')],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='flight_telemetry.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $('record').onclick=()=>{if(recording)finishRecording();else{log=[];recording=true;$('record').textContent='記録終了・CSV保存';}};
@@ -70,7 +77,6 @@ function render(){const w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(
     line(body([-.04,-.04,0]),body([.04,.04,0]),'#d3e1e8',2);line(body([-.04,.04,0]),body([.04,-.04,0]),'#d3e1e8',2);
   }
   commands.sort((a,b)=>b.z-a.z);for(const c of commands)draw(c);
-  if(cameraMode==='fpv'){ctx.strokeStyle='#edf6ff';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(w/2-13,h/2);ctx.lineTo(w/2-4,h/2);ctx.moveTo(w/2+4,h/2);ctx.lineTo(w/2+13,h/2);ctx.moveTo(w/2,h/2-13);ctx.lineTo(w/2,h/2-4);ctx.moveTo(w/2,h/2+4);ctx.lineTo(w/2,h/2+13);ctx.stroke();}
   ctx.fillStyle='#111b29cc';ctx.fillRect(12,12,155,32);ctx.fillStyle='#edf6ff';ctx.font='bold 13px system-ui';ctx.fillText(`${cameraMode.toUpperCase()} / ${state.armed?'ARMED':'DISARMED'}`,23,32);
   function draw(c){ctx.beginPath();if(c.poly){ctx.moveTo(...c.poly[0]);for(const p of c.poly.slice(1))ctx.lineTo(...p);ctx.closePath();ctx.fillStyle=c.color;ctx.fill();}else{ctx.moveTo(...c.a);ctx.lineTo(...c.b);ctx.strokeStyle=c.color;ctx.lineWidth=c.width;ctx.stroke();}}
 }
