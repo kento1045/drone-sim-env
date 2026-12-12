@@ -27,8 +27,8 @@ class DroneSimulator:
         self._throttle_exponent = None         # スロットルから推力へ換算する指数
         self._max_angular_acceleration = None  # 各軸の角加減速上限 [deg/s²]
         self._min_rate_authority = None        # 無推力・最大推力時の回転応答倍率
-        self._linear_drag = None               # 速度に比例する抵抗係数 [kg/s]（前・左・上）
-        self._quadratic_drag = None            # 速度の二乗に比例する抵抗係数 [kg/m]（前・左・上）
+        self._linear_drag = None               # 速度に比例する抵抗係数 [kg/s]（前後・左右・上下）
+        self._quadratic_drag = None            # 速度の二乗に比例する抵抗係数 [kg/m]（前後・左右・上下）
         self._axial_thrust_gain = None         # 機体上方向の移動速度による推力補正の最大比率
         self._lateral_thrust_gain = None       # 機体の前後・左右移動による推力増加の最大比率
         self._thrust_speed_scale = None        # 推力補正の基準速度 [m/s]
